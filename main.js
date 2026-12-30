@@ -1,48 +1,423 @@
-// PriyoBlog - menu, search and dark-mode toggles
+/*!
+ * PriyoBlog Custom Theme Script v1.0.0
+ * Website: https://www.priyoblog.com
+ * Pure vanilla JS built specifically for PriyoBlog Blogger Theme
+ */
 (function () {
   'use strict';
-  function onReady(fn) {
-    if (document.readyState !== 'loading') fn();
-    else document.addEventListener('DOMContentLoaded', fn);
+
+  var BASE_URL = (typeof siteUrl !== 'undefined' && siteUrl ? siteUrl : location.origin + '/').replace(/\/?$/, '/');
+  var BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+  var BN_MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
+
+  function toBn(v) {
+    return String(v).replace(/\d/g, function (d) { return BN_DIGITS[d]; });
   }
-  function togglePanel(button, panel) {
-    if (!button || !panel) return;
-    button.addEventListener('click', function (event) {
-      event.preventDefault();
-      var isOpen = panel.classList.toggle('open');
-      button.classList.toggle('active', isOpen);
-      button.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-      if (isOpen) {
-        var input = panel.querySelector('input[type="search"], input[type="text"]');
-        if (input) input.focus();
+
+  function cleanUrl(u) {
+    return String(u || '').replace(/(\?|&)m=[01]/g, '').replace(/#.*$/, '');
+  }
+
+  function escHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function formatBnDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return toBn(d.getDate()) + ' ' + BN_MONTHS[d.getMonth()] + ', ' + toBn(d.getFullYear());
+  }
+
+  function shuffleArr(arr) {
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+
+  function feedUrl(label, params) {
+    return BASE_URL + 'feeds/posts/summary' + (label ? '/-/' + encodeURIComponent(label) : '') + '?' + params;
+  }
+
+  function parseEntry(entry) {
+    var link = '';
+    if (entry.link) {
+      for (var i = 0; i < entry.link.length; i++) {
+        if (entry.link[i].rel === 'alternate') {
+          link = cleanUrl(entry.link[i].href);
+          break;
+        }
+      }
+    }
+    return {
+      title: entry.title ? escHtml(entry.title.$t) : '',
+      url: link,
+      img: entry.media$thumbnail ? entry.media$thumbnail.url : '',
+      date: formatBnDate(entry.published ? entry.published.$t : ''),
+      published: entry.published ? entry.published.$t : ''
+    };
+  }
+
+  function runCallback(name, arg) {
+    if (name && typeof window[name] === 'function') window[name](arg);
+  }
+
+  function refreshUI() {
+    runCallback('jtCallback');
+  }
+
+  /* ১. বাংলা তারিখ ফরম্যাট (.date-format) */
+  function initDates() {
+    document.querySelectorAll('.date-format[data-date]').forEach(function (el) {
+      if (el.dataset.pbDate) return;
+      el.dataset.pbDate = '1';
+      var bn = formatBnDate(el.getAttribute('data-date'));
+      if (bn) el.textContent = bn;
+    });
+  }
+
+  /* ২. বাংলা লেবেল ইউনিকোড (NFC) ফিক্স */
+  function initBanglaLabelFix() {
+    var m = /^\/search\/label\/([^\/?#]+)/.exec(location.pathname);
+    if (!m || document.querySelector('.posts .pc')) return;
+    try {
+      var raw = decodeURIComponent(m[1]);
+      var fixed = raw.normalize('NFC');
+      if (fixed === raw) {
+        fixed = raw.replace(/\u09af\u09bc/g, '\u09df').replace(/\u09a1\u09bc/g, '\u09dc').replace(/\u09a2\u09bc/g, '\u09dd');
+      }
+      if (fixed === raw) return;
+      fetch(feedUrl(fixed, 'alt=json&max-results=0'))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.feed && parseInt(d.feed.openSearch$totalResults.$t, 10) > 0) {
+            location.replace(BASE_URL + 'search/label/' + encodeURIComponent(fixed) + location.search);
+          }
+        }).catch(function () {});
+    } catch (e) {}
+  }
+
+  /* ৩. পোস্টের ভেতর ইনলাইন "আরও পড়ুন..." ও বিজ্ঞাপন (#ads-post -> #post-body) */
+  function initAdsPost() {
+    var body = document.getElementById('post-body');
+    var box = document.getElementById('ads-post');
+    if (!body || !box) return;
+
+    var widgets = [].slice.call(box.querySelectorAll('.widget')).filter(function (w) {
+      var c = w.querySelector('.widget-content');
+      return c && (c.innerHTML.trim() !== '' || c.querySelector('.custom-posts'));
+    });
+    if (!widgets.length) return;
+
+    var blocks = [].slice.call(body.children).filter(function (el) {
+      return /^(P|DIV|BLOCKQUOTE|UL|OL|PRE|TABLE|H2|H3)$/i.test(el.tagName) && !el.classList.contains('widget') && el.id !== 'toc-post';
+    });
+    if (!blocks.length) blocks = [body];
+
+    var total = blocks.length;
+    widgets.forEach(function (w, idx) {
+      if (w.querySelector('.related-inline')) {
+        w.style.cssText = 'margin:22px 0;padding:16px;border-radius:10px;background:var(--glass2);box-shadow:var(--gx)';
+      } else {
+        w.style.cssText = 'margin:18px 0;text-align:center';
+      }
+      var pos = Math.min(total - 1, Math.max(0, Math.floor(((idx + 1) / (widgets.length + 1)) * total)));
+      var target = blocks[pos];
+      if (target && target.parentNode === body) {
+        if (/^H[23]$/i.test(target.tagName)) {
+          target.insertAdjacentElement('beforebegin', w);
+        } else {
+          target.insertAdjacentElement('afterend', w);
+        }
+      } else {
+        body.appendChild(w);
       }
     });
   }
-  onReady(function () {
-    togglePanel(document.querySelector('.menu-toggle, #menu-toggle, .nav-toggle, [data-menu-toggle]'), document.querySelector('.main-menu, #main-menu, .nav-menu, #nav, [data-menu]'));
-    togglePanel(document.querySelector('.search-toggle, #search-toggle, [data-search-toggle]'), document.querySelector('.search-box, #search-box, .search-form, [data-search]'));
-    var root = document.documentElement;
-    var saved = null;
-    try { saved = localStorage.getItem('priyoblog-theme'); } catch (e) {}
-    if (saved === 'dark' || (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-      root.classList.add('dark-mode');
-      document.body.classList.add('dark-mode');
+
+  /* ৪. অটো টেবিল অব কনটেন্ট (TOC) */
+  function initTOC() {
+    if (typeof autoTOC === 'undefined' || String(autoTOC) !== 'true') return;
+    if (typeof window.toc_temp !== 'function') return;
+    var body = document.getElementById('post-body');
+    if (!body || document.getElementById('toc-post')) return;
+
+    var heads = [].slice.call(body.querySelectorAll('h2, h3, h4')).filter(function (h) {
+      return !h.closest('.widget, .related-inline, .alert') && h.textContent.trim().length > 0;
+    });
+    if (heads.length < 2) return;
+
+    var list = heads.map(function (h, i) {
+      if (!h.id) h.id = 'toc-' + (i + 1);
+      return {
+        id: h.id,
+        title: escHtml(h.textContent.trim()),
+        level: parseInt(h.tagName.slice(1), 10) || 2
+      };
+    });
+
+    var wrap = document.createElement('div');
+    wrap.innerHTML = window.toc_temp(list);
+    var tocEl = wrap.firstElementChild;
+    if (!tocEl) return;
+
+    var sel = (typeof positionTOC !== 'undefined' && positionTOC) ? positionTOC : 'p';
+    var target = body.querySelector(sel);
+    if (target && target.parentNode) {
+      target.parentNode.insertBefore(tocEl, target);
+    } else {
+      body.insertBefore(tocEl, body.firstChild);
     }
-    var darkToggle = document.querySelector('.dark-mode-toggle, #dark-mode-toggle, .theme-toggle, [data-dark-toggle]');
-    if (darkToggle) {
-      darkToggle.setAttribute('aria-pressed', root.classList.contains('dark-mode') ? 'true' : 'false');
-      darkToggle.addEventListener('click', function (event) {
-        event.preventDefault();
-        var isDark = root.classList.toggle('dark-mode');
-        document.body.classList.toggle('dark-mode', isDark);
-        darkToggle.classList.toggle('active', isDark);
-        darkToggle.setAttribute('aria-pressed', isDark ? 'true' : 'false');
-        try { localStorage.setItem('priyoblog-theme', isDark ? 'dark' : 'light'); } catch (e) {}
+  }
+
+  /* ৫. কাস্টম, রিলেটেড, সর্বশেষ পোস্ট ও সাইটম্যাপ লোডার */
+  function loadCustomPosts(el) {
+    if (!el || el.dataset.pbLoaded) return;
+    el.dataset.pbLoaded = '1';
+
+    var funcName = el.getAttribute('data-func') || 'sidebar_temp';
+    var title = el.getAttribute('data-title') || '';
+    var cb = el.getAttribute('data-callback') || '';
+
+    /* সাইটম্যাপ মোড */
+    if (funcName === 'sitemap_temp') {
+      fetch(feedUrl('', 'alt=json&max-results=0'))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var cats = (d && d.feed && d.feed.category) ? d.feed.category.filter(function (c) {
+            return c.term && c.term.indexOf('#') === -1;
+          }) : [];
+          if (typeof window.sitemap_temp === 'function') {
+            el.innerHTML = window.sitemap_temp({ title: title, categories: cats });
+          }
+          el.classList.remove('visually-hidden');
+          runCallback(cb || 'sitemap_cb', el);
+          refreshUI();
+        }).catch(function () { el.classList.remove('visually-hidden'); });
+      return;
+    }
+
+    var items = parseInt(el.getAttribute('data-items'), 10) || 5;
+    var shuffleCount = parseInt(el.getAttribute('data-shuffle'), 10) || 0;
+    var noItem = cleanUrl(el.getAttribute('data-no-item') || (el.classList.contains('related-inline') ? location.href : ''));
+    var rawLabels = el.getAttribute('data-label');
+
+    if (rawLabels === null && el.classList.contains('related')) {
+      rawLabels = el.textContent;
+    } else if (!rawLabels && el.classList.contains('related-inline')) {
+      var relEl = document.querySelector('.custom-posts.related');
+      if (relEl && relEl.textContent.trim()) rawLabels = relEl.textContent;
+    }
+
+    var labels = (rawLabels || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) {
+      return s && s.indexOf('#') === -1;
+    }).slice(0, 3);
+
+    var maxFetch = Math.min(150, Math.max(items, shuffleCount) + (noItem ? 2 : 0));
+    var requests = (labels.length ? labels : ['']).map(function (lb) {
+      return fetch(feedUrl(lb, 'alt=json&max-results=' + maxFetch))
+        .then(function (r) { return r.json(); })
+        .catch(function () { return null; });
+    });
+
+    Promise.all(requests).then(function (results) {
+      var seen = {};
+      var posts = [];
+      results.forEach(function (d) {
+        var entries = (d && d.feed && d.feed.entry) || [];
+        entries.forEach(function (entry) {
+          var p = parseEntry(entry);
+          if (!p.url || seen[p.url] || (noItem && p.url === noItem)) return;
+          seen[p.url] = 1;
+          posts.push(p);
+        });
+      });
+
+      if (shuffleCount > 0) {
+        posts = shuffleArr(posts).slice(0, shuffleCount);
+      } else {
+        posts = posts.slice(0, items);
+      }
+
+      if (posts.length && typeof window[funcName] === 'function') {
+        el.innerHTML = window[funcName]({ title: title, posts: posts });
+        el.classList.remove('visually-hidden');
+      } else {
+        el.innerHTML = '';
+      }
+      runCallback(cb, el);
+      refreshUI();
+    });
+  }
+
+  /* ৬. নাম্বারযুক্ত পেজিনেশন (বাংলা সংখ্যা কনভার্টারের সাথে যুক্ত) */
+  function initPagination() {
+    var pg = document.getElementById('pagination');
+    if (!pg || pg.getAttribute('data-pagination') !== 'true') return;
+
+    var label = pg.getAttribute('data-label') || '';
+    var params = new URLSearchParams(location.search);
+    var urlMax = parseInt(params.get('max-results'), 10);
+    var postCount = parseInt(pg.getAttribute('data-posts'), 10) || 10;
+    var hasOlder = !!pg.querySelector('a');
+    var perPage = urlMax || (params.has('updated-max') ? 10 : (hasOlder ? postCount : 10));
+    if (perPage < 1) perPage = 10;
+
+    fetch(feedUrl(label, 'alt=json&max-results=500'))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var entries = (d && d.feed && d.feed.entry) || [];
+        var totalPages = Math.ceil(entries.length / perPage);
+        if (totalPages <= 1) return;
+
+        var cur = 1;
+        var hashMatch = /#PageNo=(\d+)/.exec(location.hash);
+        if (hashMatch) {
+          cur = parseInt(hashMatch[1], 10);
+        } else if (params.get('updated-max')) {
+          var uTime = new Date(params.get('updated-max')).getTime();
+          for (var p = 2; p <= totalPages; p++) {
+            var eTime = new Date(entries[(p - 1) * perPage].published.$t).getTime();
+            if (Math.abs(eTime - uTime) <= 2000 || eTime < uTime) {
+              cur = p;
+              break;
+            }
+          }
+        }
+        if (cur < 1) cur = 1;
+        if (cur > totalPages) cur = totalPages;
+
+        function pageUrl(n) {
+          if (n === 1) {
+            return label ? BASE_URL + 'search/label/' + encodeURIComponent(label) + '?max-results=' + perPage : BASE_URL;
+          }
+          var ts = entries[(n - 1) * perPage].published.$t;
+          return (label ? BASE_URL + 'search/label/' + encodeURIComponent(label) : BASE_URL + 'search') +
+            '?updated-max=' + encodeURIComponent(ts) + '&max-results=' + perPage + '#PageNo=' + n;
+        }
+
+        var html = '<ul>';
+        if (cur > 1) {
+          html += '<li><a aria-label="আগের পাতা" href="' + pageUrl(cur - 1) + '"><svg aria-hidden="true" class="i"><use href="#i-arrow-l"/></svg></a></li>';
+        }
+
+        var start = Math.max(1, cur - 2);
+        var end = Math.min(totalPages, cur + 2);
+        if (start > 1) {
+          html += '<li><a href="' + pageUrl(1) + '">' + (start > 2 ? '1 ..' : '1') + '</a></li>';
+        }
+        for (var i = start; i <= end; i++) {
+          if (i === cur) {
+            html += '<li class="active"><span class="cur">' + i + '</span></li>';
+          } else {
+            html += '<li><a href="' + pageUrl(i) + '">' + i + '</a></li>';
+          }
+        }
+        if (end < totalPages) {
+          html += '<li><a href="' + pageUrl(totalPages) + '">' + (end < totalPages - 1 ? '.. ' + totalPages : totalPages) + '</a></li>';
+        }
+
+        if (cur < totalPages) {
+          html += '<li><a aria-label="পরের পাতা" href="' + pageUrl(cur + 1) + '"><svg aria-hidden="true" class="i"><use href="#i-arrow-r"/></svg></a></li>';
+        }
+        html += '</ul>';
+        pg.innerHTML = html;
+      }).catch(function () {});
+  }
+
+  /* ৭. ব্লগার থ্রেডেড কমেন্ট ফর্ম */
+  function initComments() {
+    var box = document.getElementById('comments');
+    var form = document.getElementById('threaded-comment-form');
+    var iframe = document.getElementById('comment-editor');
+    var btn = document.getElementById('comment-button');
+    var addWrap = document.getElementById('add-comment');
+    if (!box || !form || !iframe) return;
+
+    var scriptRan = 0;
+    function openForm(src, holder) {
+      if (!src) return;
+      if (holder) holder.appendChild(form);
+      form.classList.remove('d-none');
+      iframe.style.minHeight = '240px';
+      iframe.src = src.replace(/^http:/, 'https:');
+      if (!scriptRan) {
+        scriptRan = 1;
+        var ta = document.getElementById('comment-script');
+        if (ta && ta.value) {
+          var m = /src=["']([^"']+)["']/.exec(ta.value);
+          if (m && window.Defer) Defer.js(m[1], 'pb-cmt-js', 10);
+        }
+      }
+    }
+
+    if (btn) {
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        btn.classList.add('d-none');
+        openForm(btn.getAttribute('href'), addWrap);
       });
     }
-    document.addEventListener('keydown', function (event) {
-      if (event.key !== 'Escape') return;
-      document.querySelectorAll('.open').forEach(function (el) { el.classList.remove('open'); });
+
+    box.querySelectorAll('.comment-reply').forEach(function (r) {
+      r.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (btn) btn.classList.remove('d-none');
+        openForm(r.getAttribute('href'), r.parentNode);
+      });
     });
-  });
+  }
+
+  /* ৮. অ্যাডসেন্স লেজি-লোড */
+  function initAdsense() {
+    if (typeof caPubAdsense === 'undefined' || !caPubAdsense) return;
+    if (typeof isPreview !== 'undefined' && String(isPreview) === 'true') return;
+    var loaded = 0;
+    function loadAd() {
+      if (loaded) return;
+      loaded = 1;
+      var s = document.createElement('script');
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + encodeURIComponent(caPubAdsense);
+      document.head.appendChild(s);
+    }
+    ['pointerdown', 'keydown', 'scroll', 'touchstart', 'mousemove'].forEach(function (ev) {
+      window.addEventListener(ev, loadAd, { once: true, passive: true });
+    });
+    setTimeout(loadAd, 4500);
+  }
+
+  /* PriyoBlog গ্লোবাল নেমস্পেস */
+  window.PriyoBlog = {
+    version: '1.0.0',
+    loadCustomPosts: loadCustomPosts
+  };
+
+  function boot() {
+    initDates();
+    initBanglaLabelFix();
+    initAdsPost();
+    initTOC();
+    initPagination();
+    initComments();
+    initAdsense();
+
+    if (window.Defer) {
+      Defer.dom('.lazyload', 100, 'loaded');
+      Defer.dom('.custom-posts', 100, 'loaded', loadCustomPosts);
+    } else {
+      document.querySelectorAll('.custom-posts').forEach(loadCustomPosts);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
 })();
