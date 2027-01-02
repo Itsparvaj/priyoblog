@@ -1,0 +1,33 @@
+/* PriyoBlog Bengali web fonts
+   Usage in a Blogger theme <head>:
+   <link href="https://cdn.jsdelivr.net/gh/Itsparvaj/priyoblog@main/fonts/fonts.css" rel="stylesheet"/>
+   Then use font-family: 'Kalpurush', 'Hind Siliguri', 'Noto Sans Bengali', 'Shorif Shishir', sans-serif;
+*/
+@font-face {
+  font-family: 'Kalpurush';
+  src: url('Kalpurush.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Shorif Shishir';
+  src: url('ShorifShishir.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Hind Siliguri';
+  src: url('HindSiliguri.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Noto Sans Bengali';
+  src: url('NotoSansBengali.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
